@@ -1,0 +1,14 @@
+[package]
+name = "cest-testkit"
+description = "A fake UCI engine and the process tests that use it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "fake-engine"
+path = "src/bin/fake-engine.rs"
+
+[dev-dependencies]
+cest-uci.workspace = true

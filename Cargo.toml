@@ -1,0 +1,34 @@
+[package]
+name = "cest"
+description = "Chess Engine Similarity Toolkit: measures how alike UCI chess engines play"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["chess", "uci", "engine", "similarity"]
+categories = ["command-line-utilities", "games"]
+exclude = [".github/", "AGENTS.md", "CLAUDE.md"]
+
+[dependencies]
+cest-uci.workspace = true
+clap = { version = "4.6.10", features = ["derive"] }
+cozy-chess = "0.3.4"
+serde = { version = "1.0.230", features = ["derive"] }
+sha2 = "0.11.3"
+toml = { version = "1.2.3", features = ["preserve_order"] }
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/ahutlet/cest"
+
+[workspace.dependencies]
+cest-uci = { path = "crates/cest-uci", version = "0.1.0" }
+
+[profile.release]
+lto = "thin"

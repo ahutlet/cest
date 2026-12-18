@@ -1,0 +1,18 @@
+# Copy to engines.toml (git ignores it) and point the commands at your engines.
+#
+# command  a program on PATH, or a path relative to this file
+# args     command line arguments (optional)
+# dir      working directory, relative to this file (optional)
+# options  UCI options, set in the order given (optional)
+#
+# Threads is set to 1 and Hash to 16 unless options sets them.
+
+[[engine]]
+name = "stockfish-17"
+command = "stockfish"
+
+[[engine]]
+name = "my-engine"
+command = "../my-engine/target/release/my-engine"
+dir = "../my-engine"
+options = { EvalFile = "nets/latest.nnue", "Move Overhead" = 0 }

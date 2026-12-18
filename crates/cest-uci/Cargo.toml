@@ -1,0 +1,11 @@
+[package]
+name = "cest-uci"
+description = "Run UCI chess engines as child processes and parse their output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["chess", "uci", "engine"]
+categories = ["games"]
+
+[dependencies]
