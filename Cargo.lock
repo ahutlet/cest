@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "cest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cest-uci",
  "clap",
@@ -76,14 +76,14 @@ dependencies = [
 
 [[package]]
 name = "cest-testkit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cest-uci",
 ]
 
 [[package]]
 name = "cest-uci"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "cfg-if"
