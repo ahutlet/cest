@@ -134,27 +134,32 @@ pub fn results_path(run: &Path) -> PathBuf {
     run.join("results.jsonl")
 }
 
-/// Reads every record of a run. A cut-off last line (from a run that was
-/// stopped while writing) is skipped.
+/// Reads every record of a run.
 pub fn load(run: &Path) -> Result<Vec<Record>> {
+    let mut records = Vec::new();
+    for_each(run, |r| records.push(r))?;
+    Ok(records)
+}
+
+/// Calls `f` with each record of a run in turn, without holding them all.
+/// A cut-off last line (from a run stopped while writing) is skipped.
+pub fn for_each(run: &Path, mut f: impl FnMut(Record)) -> Result<()> {
     let path = results_path(run);
     let file = match std::fs::File::open(&path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(format!("{}: {e}", path.display()).into()),
     };
-    let lines: Vec<String> = BufReader::new(file)
-        .lines()
-        .collect::<std::io::Result<_>>()?;
-    let mut records = Vec::with_capacity(lines.len());
-    for (n, line) in lines.iter().enumerate() {
-        match serde_json::from_str(line) {
-            Ok(r) => records.push(r),
-            Err(_) if n + 1 == lines.len() => {}
+    let mut lines = BufReader::new(file).lines().enumerate().peekable();
+    while let Some((n, line)) = lines.next() {
+        let line = line?;
+        match serde_json::from_str(&line) {
+            Ok(r) => f(r),
+            Err(_) if lines.peek().is_none() => {}
             Err(e) => return Err(format!("{} line {}: {e}", path.display(), n + 1).into()),
         }
     }
-    Ok(records)
+    Ok(())
 }
 
 #[cfg(test)]

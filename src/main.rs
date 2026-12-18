@@ -1,13 +1,17 @@
+mod analyze;
 mod check;
 mod config;
 mod hash;
 mod pgn;
 mod positions;
 mod record;
+mod report;
 mod rng;
 mod run;
 mod san;
+mod stats;
 mod suite;
+mod tree;
 mod variants;
 
 use std::process::ExitCode;
@@ -33,6 +37,8 @@ enum Command {
     Suite(SuiteCommand),
     /// Search positions with engines and record the results in a run directory
     Run(run::Args),
+    /// Measure how alike the engines of a run are, as JSON and an HTML report
+    Analyze(analyze::Args),
 }
 
 #[derive(Subcommand)]
@@ -55,6 +61,7 @@ fn main() -> ExitCode {
         Command::Suite(SuiteCommand::Select(args)) => suite::select(args).map(|()| true),
         Command::Suite(SuiteCommand::Variants(args)) => suite::variants(args).map(|()| true),
         Command::Run(args) => run::run(args),
+        Command::Analyze(args) => analyze::run(args),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,

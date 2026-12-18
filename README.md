@@ -3,8 +3,8 @@
 Chess Engine Similarity Toolkit. CEST runs UCI chess engines on the same
 positions under the same conditions and measures how alike their play is.
 
-It is early: engines can be checked, suites built and runs recorded. The
-analysis and the report are not written yet.
+It is early. Every step below works, but the method has not yet been
+published with a full validation run.
 
 ## Why another similarity tester
 
@@ -165,6 +165,46 @@ the position mirrored left to right, the colours swapped, a piece moved to
 an empty neighbouring square, or a pawn removed. Each copy names its base
 position and the edit.
 
+### cest analyze
+
+```sh
+cest run --positions suite.jsonl --out runs/field --nodes 16000,64000,256000
+cest run --positions variants.jsonl --out runs/eval --depth 1
+cest analyze --suite suite.jsonl --field runs/field --variants variants.jsonl --eval runs/eval \
+  --json analysis.json --html report.html
+```
+
+Measures every pair of engines in the field run and writes the results as
+JSON and as a single HTML page with no outside files. For each pair:
+
+- Taste: how often the two engines choose the same move on taste positions.
+- Shared mistakes: on trap positions both engines get wrong, how often they
+  choose the same wrong move.
+- Identical searches: how often both searches were the same, move for
+  move and node for node, which happens with the same code and net.
+- Evaluation: the rank correlation of depth-1 scores on base positions, and
+  the correlation of how those scores change under the edits.
+- Tactics: the rank correlation of the depths at which both engines found
+  trap solutions.
+- WDL: for equal scores and material, how often both engines report the
+  same win, draw and loss figures. Copied WDL models match exactly.
+- Options: the overlap of the two engines' UCI option names.
+- Search profile: the distance between the engines' branching factors by
+  depth.
+
+Taste, shared mistakes and the evaluation figures are also compared with
+the value expected from the two engines' accuracy on trap positions. The
+expectation is a least squares fit on pairs from different families; the
+report gives each pair's excess over it and that excess in units of the
+fit's residual spread (z). Intervals are 95% bootstrap intervals over
+positions. The report also draws a neighbour-joining tree on taste
+disagreement less what strength explains, with bootstrap support for each
+group, and lists the shared mistakes of the most similar pairs with links
+to the positions.
+
+The analysis uses positions not held out by default (`--split main`);
+`--split holdout` repeats it on the held-out ones.
+
 ## Browser engines
 
 `wasm/uci-worker.mjs` runs an engine built for a browser Web Worker
@@ -199,8 +239,9 @@ reader and SAN parser in `src/` are this project's own, on top of
 
 CEST is written with AI coding agents, mostly Anthropic's Claude (Claude
 Code). I direct the work and decide what counts as a result. Because of
-that, every statistic is computed in this repository, with tests, rather
-than in a library, so the method can be read and checked.
+that, every statistic is computed in this repository (`src/stats.rs`,
+`src/tree.rs`, `src/analyze.rs`), with tests, rather than in a library, so
+the method can be read and checked.
 
 ## Licence
 

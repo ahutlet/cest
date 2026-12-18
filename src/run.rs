@@ -49,30 +49,36 @@ pub struct Args {
 
 /// What a run directory was made with, so that later additions match.
 #[derive(Serialize, Deserialize, PartialEq)]
-struct Manifest {
-    cest: String,
-    positions: Source,
-    limits: Vec<String>,
-    multipv: u32,
-    engines: BTreeMap<String, EngineInfo>,
+pub struct Manifest {
+    pub cest: String,
+    pub positions: Source,
+    pub limits: Vec<String>,
+    pub multipv: u32,
+    pub engines: BTreeMap<String, EngineInfo>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
-struct Source {
-    path: PathBuf,
-    sha256: String,
+pub struct Source {
+    pub path: PathBuf,
+    pub sha256: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
-struct EngineInfo {
-    family: Option<String>,
-    id_name: Option<String>,
-    id_author: Option<String>,
-    files: Vec<(PathBuf, String)>,
-    options_set: Vec<String>,
-    options_declared: Vec<String>,
-    node_scale: Option<f64>,
-    restart: bool,
+pub struct EngineInfo {
+    pub family: Option<String>,
+    pub id_name: Option<String>,
+    pub id_author: Option<String>,
+    pub files: Vec<(PathBuf, String)>,
+    pub options_set: Vec<String>,
+    pub options_declared: Vec<String>,
+    pub node_scale: Option<f64>,
+    pub restart: bool,
+}
+
+pub fn read_manifest(dir: &Path) -> Result<Manifest> {
+    let path = dir.join("manifest.json");
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?)
 }
 
 /// A slice of the work: one engine at one limit over some positions.
@@ -324,8 +330,7 @@ fn open_manifest(args: &Args, limits: &[Limit]) -> Result<Manifest> {
     if !path.exists() {
         return Ok(fresh);
     }
-    let old: Manifest = serde_json::from_str(&fs::read_to_string(&path)?)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let old = read_manifest(&args.out)?;
     if old.positions.sha256 != fresh.positions.sha256
         || old.limits != fresh.limits
         || old.multipv != fresh.multipv
