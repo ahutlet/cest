@@ -1,9 +1,14 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use cest_uci::{Engine, Timeouts};
 use serde::Deserialize;
 
 use crate::Result;
+use crate::hash::{find_program, sha256_file};
+
+/// Threads and Hash are fixed so that results do not depend on the machine.
+const DEFAULTS: [(&str, &str); 2] = [("Threads", "1"), ("Hash", "16")];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +28,29 @@ pub struct EngineSpec {
     pub dir: Option<PathBuf>,
     #[serde(default)]
     pub options: toml::Table,
+    /// Code lineage, such as "stockfish". Pairs from different families are
+    /// the unrelated pairs the baseline is fitted on; engines without a
+    /// family are left out of the fit.
+    pub family: Option<String>,
+    /// Files whose SHA-256 identifies the engine, such as a WASM build's
+    /// script and module. The program itself when empty.
+    #[serde(default)]
+    pub files: Vec<PathBuf>,
+    /// Start a new process for each position, for engines whose results
+    /// depend on earlier searches even after `ucinewgame`.
+    #[serde(default)]
+    pub restart: bool,
+    /// Multiplies every node limit, for engines whose nodes are worth far
+    /// more than an alpha-beta engine's.
+    pub node_scale: Option<f64>,
+}
+
+/// An option to set when starting an engine, beyond its own `options`.
+pub struct Extra<'a> {
+    pub name: &'a str,
+    pub value: String,
+    /// Fail if the engine lacks the option, rather than skip it.
+    pub required: bool,
 }
 
 impl EngineSpec {
@@ -31,6 +59,54 @@ impl EngineSpec {
             program: self.command.clone(),
             args: self.args.clone(),
             dir: self.dir.clone(),
+        }
+    }
+
+    /// Each identifying file with its SHA-256.
+    pub fn identity(&self) -> Result<Vec<(PathBuf, String)>> {
+        let files = if self.files.is_empty() {
+            vec![find_program(&self.command)?]
+        } else {
+            self.files.clone()
+        };
+        files
+            .into_iter()
+            .map(|f| sha256_file(&f).map(|h| (f, h)))
+            .collect()
+    }
+
+    /// Starts the engine and sets Threads to 1 and Hash to 16 (unless its
+    /// options say otherwise), then its options, then `extra`. Returns the
+    /// engine, ready, and the options set as `name=value`.
+    pub fn start(&self, timeouts: Timeouts, extra: &[Extra]) -> Result<(Engine, Vec<String>)> {
+        let mut engine = Engine::start(&self.command(), timeouts)?;
+        let given = self.option_values()?;
+        let mut set = Vec::new();
+        for (name, value) in DEFAULTS {
+            let overridden = given.iter().any(|(n, _)| n.eq_ignore_ascii_case(name));
+            if !overridden && engine.option(name).is_some() {
+                engine.set_option(name, value)?;
+                set.push(format!("{name}={value}"));
+            }
+        }
+        for (name, value) in &given {
+            engine.set_option(name, value)?;
+            set.push(format!("{name}={value}"));
+        }
+        for extra in extra {
+            if extra.required || engine.option(extra.name).is_some() {
+                engine.set_option(extra.name, &extra.value)?;
+                set.push(format!("{}={}", extra.name, extra.value));
+            }
+        }
+        engine.ready()?;
+        Ok((engine, set))
+    }
+
+    pub fn scaled(&self, nodes: u64) -> u64 {
+        match self.node_scale {
+            Some(scale) => ((nodes as f64 * scale).round() as u64).max(1),
+            None => nodes,
         }
     }
 
@@ -80,6 +156,19 @@ pub fn load(path: &Path) -> Result<Vec<EngineSpec>> {
         }
         if let Some(dir) = engine.dir.as_mut().filter(|d| d.is_relative()) {
             *dir = base.join(&*dir);
+        }
+        for file in engine.files.iter_mut().filter(|f| f.is_relative()) {
+            *file = base.join(&*file);
+        }
+        if engine
+            .node_scale
+            .is_some_and(|s| !(s > 0.0 && s.is_finite()))
+        {
+            return Err(context(&format!(
+                "engine {:?}: node_scale must be above 0",
+                engine.name
+            ))
+            .into());
         }
     }
     Ok(engines)

@@ -1,12 +1,9 @@
 use std::fmt::Display;
-use std::fs::File;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
-use cest_uci::{Engine, Limit, Position, Score, Search, Timeouts};
+use cest_uci::{Limit, Position, Score, Search, Timeouts};
 use cozy_chess::Board;
-use sha2::{Digest, Sha256};
 
 use crate::Result;
 use crate::config::{self, EngineSpec};
@@ -17,7 +14,7 @@ pub struct Args {
     #[arg(default_value = "engines.toml")]
     engines: PathBuf,
     /// Check only this engine; can be given more than once
-    #[arg(short, long = "engine", value_name = "NAME")]
+    #[arg(short = 'e', long = "engine", value_name = "NAME")]
     only: Vec<String>,
     /// Node limit for each search
     #[arg(long, default_value_t = 100_000)]
@@ -40,9 +37,6 @@ const POSITIONS: [(&str, &str); 4] = [
         "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
     ),
 ];
-
-/// Threads and Hash are fixed so that results do not depend on the machine.
-const DEFAULTS: [(&str, &str); 2] = [("Threads", "1"), ("Hash", "16")];
 
 /// What has to match between the two passes.
 #[derive(PartialEq)]
@@ -94,11 +88,12 @@ pub fn run(args: &Args) -> Result<bool> {
 }
 
 fn check(spec: &EngineSpec, nodes: u64) -> Result<bool> {
-    let program = find_program(&spec.command)?;
-    field("file", program.display());
-    field("sha256", sha256(&program)?);
+    for (file, sha) in spec.identity()? {
+        field("file", file.display());
+        field("sha256", sha);
+    }
 
-    let mut engine = Engine::start(&spec.command(), Timeouts::default())?;
+    let (mut engine, set) = spec.start(Timeouts::default(), &[])?;
     field(
         "id",
         match (engine.name(), engine.author()) {
@@ -107,21 +102,6 @@ fn check(spec: &EngineSpec, nodes: u64) -> Result<bool> {
             _ => "none given".to_string(),
         },
     );
-
-    let given = spec.option_values()?;
-    let mut set = Vec::new();
-    for (name, value) in DEFAULTS {
-        let overridden = given.iter().any(|(n, _)| n.eq_ignore_ascii_case(name));
-        if !overridden && engine.option(name).is_some() {
-            engine.set_option(name, value)?;
-            set.push(format!("{name}={value}"));
-        }
-    }
-    for (name, value) in &given {
-        engine.set_option(name, value)?;
-        set.push(format!("{name}={value}"));
-    }
-    engine.ready()?;
     let set = if set.is_empty() {
         "none".to_string()
     } else {
@@ -137,8 +117,12 @@ fn check(spec: &EngineSpec, nodes: u64) -> Result<bool> {
     let (mut total_nodes, mut total_time, mut most) = (0, Duration::ZERO, None);
     for pass in &mut passes {
         for (name, fen) in POSITIONS {
+            if spec.restart {
+                engine = spec.start(Timeouts::default(), &[])?.0;
+            }
             engine.new_game()?;
-            let search = engine.search(&Position::from_fen(fen), Limit::Nodes(nodes))?;
+            let search =
+                engine.search(&Position::from_fen(fen), Limit::Nodes(spec.scaled(nodes)))?;
             if !is_legal(fen, search.best.as_deref()) {
                 illegal.push(format!(
                     "{name} {}",
@@ -156,6 +140,7 @@ fn check(spec: &EngineSpec, nodes: u64) -> Result<bool> {
     match most {
         Some(most) => {
             let knps = total_nodes as f64 / total_time.as_secs_f64().max(1e-9) / 1000.0;
+            let nodes = spec.scaled(nodes);
             field(
                 "speed",
                 format!("{searches} searches of {nodes} nodes at {knps:.0} knps"),
@@ -203,47 +188,6 @@ fn check(spec: &EngineSpec, nodes: u64) -> Result<bool> {
 
 fn field(label: &str, value: impl Display) {
     println!("  {label:<11} {value}");
-}
-
-/// Finds the file a command will run. A bare name is looked up on PATH.
-fn find_program(program: &Path) -> Result<PathBuf> {
-    let candidates: Vec<PathBuf> = if program.components().count() > 1 {
-        vec![program.to_path_buf()]
-    } else {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(program))
-            .collect()
-    };
-    for candidate in candidates {
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-        let exe = candidate.with_extension("exe");
-        if cfg!(windows) && candidate.extension().is_none() && exe.is_file() {
-            return Ok(exe);
-        }
-    }
-    Err(format!("{} not found", program.display()).into())
-}
-
-fn sha256(path: &Path) -> Result<String> {
-    let context = |e: std::io::Error| format!("{}: {e}", path.display());
-    let mut file = File::open(path).map_err(context)?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0; 1 << 16];
-    loop {
-        let n = file.read(&mut buf).map_err(context)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
 }
 
 fn is_legal(fen: &str, best: Option<&str>) -> bool {

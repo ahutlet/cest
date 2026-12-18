@@ -12,6 +12,8 @@ It is a Cargo workspace:
   its output. No dependencies.
 - `crates/cest-testkit`: `fake-engine`, a scriptable UCI engine with no chess
   in it, and the process tests that drive it. Not published.
+- `wasm/uci-worker.mjs`: runs a browser (Web Worker) engine build as a UCI
+  engine under Node.
 
 ## Commands
 

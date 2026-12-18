@@ -3,8 +3,8 @@
 Chess Engine Similarity Toolkit. CEST runs UCI chess engines on the same
 positions under the same conditions and measures how alike their play is.
 
-It is early. Only `cest check` exists so far; the measurements below are
-being built in that order.
+It is early: engines can be checked, suites built and runs recorded. The
+analysis and the report are not written yet.
 
 ## Why another similarity tester
 
@@ -49,30 +49,49 @@ Engines are listed in a TOML file, `engines.toml` by default. See
 [[engine]]
 name = "stockfish-17"
 command = "stockfish"
+family = "stockfish"
 
 [[engine]]
 name = "my-engine"
 command = "../my-engine/target/release/my-engine"
 dir = "../my-engine"
 options = { EvalFile = "nets/latest.nnue", "Move Overhead" = 0 }
+family = "my-engine"
 ```
 
-`command` is a program on PATH or a path relative to the engines file.
-`args`, `dir` (the working directory) and `options` are optional. Threads is
-set to 1 and Hash to 16 unless `options` sets them.
+| Field | Meaning |
+|---|---|
+| `command` | A program on PATH, or a path relative to the engines file |
+| `args` | Command line arguments |
+| `dir` | Working directory |
+| `options` | UCI options, set in the order given |
+| `family` | Code lineage. Pairs from different families are the unrelated pairs the baseline is fitted on; engines without one are measured but left out of the fit |
+| `files` | Files hashed to identify the engine (default: the program) |
+| `restart` | Start a new process for every search, for engines whose results depend on earlier searches |
+| `node_scale` | Multiplies node limits, for engines such as MCTS engines whose nodes are worth far more |
 
-## cest check
+Only `name` and `command` are required. Threads is set to 1 and Hash to 16
+unless `options` sets them.
+
+Searches are limited by nodes, not time. A node limit gives the same
+search on any machine and under any load, and it treats a slow build (such
+as WASM) the same as a fast one. Strength still differs between engines at
+the same node count; the analysis measures it rather than assuming it.
+
+## Commands
+
+### cest check
 
 ```sh
 cest check [engines.toml] [--engine NAME]... [--nodes 100000]
 ```
 
 Starts each engine and searches four positions twice at a fixed node count.
-For each engine it prints the file and its SHA-256, the id the engine gives,
-the options set, its speed, how far it went over the node limit, whether
-every best move was legal, and whether the two passes gave the same moves,
-scores and node counts. Measurements need engines that repeat, so this is
-the first thing to run on a new engine.
+For each engine it prints the files and their SHA-256, the id the engine
+gives, the options set, its speed, how far it went over the node limit,
+whether every best move was legal, and whether the two passes gave the same
+moves, scores and node counts. Measurements need engines that repeat, so
+this is the first thing to run on a new engine.
 
 ```
 ironrook
@@ -89,11 +108,92 @@ ironrook
 It exits with 1 if an engine fails to run or plays an illegal move, and 2 if
 the arguments or the engines file are wrong.
 
+### cest suite extract
+
+```sh
+curl -sL https://database.lichess.org/standard/lichess_db_standard_rated_2019-01.pgn.zst \
+  | zstd -dc | cest suite extract --count 20000 --min-elo 2000 > candidates.jsonl
+```
+
+Reads PGN and writes candidate positions as JSON lines, one per game by
+default, from rated standard games between players at or above
+`--min-elo`. A position qualifies when the side to move is not in check,
+the last move was not a capture, more than seven pieces are left and there
+are at least two legal moves. It stops after `--count` positions, so a
+large database file only downloads as far as needed.
+
+### cest run
+
+```sh
+cest run --engines engines.toml --positions suite.jsonl --out runs/field \
+  --nodes 16000,64000,256000 [--multipv 1] [--where set=trap] [--workers 8]
+```
+
+Searches every position with every engine at each limit (`--nodes` or
+`--depth`), running one engine per worker, and appends one JSON line per
+search to `results.jsonl` in the run directory. Each line holds the best
+move, the final score of each MultiPV line, and the main line at the end of
+every iteration. `manifest.json` records the version of CEST, the SHA-256
+of the positions file and of every engine's files, and the options set.
+Running the same command again does only the searches still missing, and
+refuses if the positions, limits or an engine's files have changed.
+
+### cest suite select
+
+```sh
+cest run --positions candidates.jsonl --out runs/panel --nodes 300000 --multipv 2 \
+  -e sf-19 -e berserk-14 -e reckless-0.9
+cest suite select --positions candidates.jsonl --panel runs/panel > suite.jsonl
+```
+
+Sorts candidates using a panel of engines searched with MultiPV 2. A taste
+position is one where every panel engine's two best moves are within 20
+centipawns and the position is roughly level, so the choice between them
+says something about the engine. A trap position is one where the panel
+agrees on a best move that every panel engine puts at least 100 centipawns
+ahead of the next. A share of each set is marked `holdout` so that results
+can be checked on positions nothing was tuned on.
+
+### cest suite variants
+
+```sh
+cest suite variants --suite suite.jsonl > variants.jsonl
+```
+
+Takes taste positions and writes edited copies for the evaluation probes:
+the position mirrored left to right, the colours swapped, a piece moved to
+an empty neighbouring square, or a pawn removed. Each copy names its base
+position and the edit.
+
+## Browser engines
+
+`wasm/uci-worker.mjs` runs an engine built for a browser Web Worker
+(usually Emscripten output, a `.js` script with a `.wasm` module) as an
+ordinary UCI engine under Node:
+
+```toml
+[[engine]]
+name = "stockfish-19-wasm"
+command = "node"
+args = ["wasm/uci-worker.mjs", "/path/to/stockfish-19-single.js"]
+files = ["/path/to/stockfish-19-single.js", "/path/to/stockfish-19-single.wasm"]
+```
+
+The script runs in a separate V8 context that looks like a worker, and the
+module is read from the local file next to it. Builds that need threads are
+not supported. On 30 positions at 50,000 nodes, the single-threaded WASM
+build of Stockfish 19 from npm gave the same best moves, node counts and
+iterations as the native build, so a WASM build measured at fixed nodes
+stands in for its native build.
+
 ## Layout
 
 The `cest` program is in `src/`. `crates/cest-uci` is a separate library
 for running engines: the UCI handshake, options, searches, timeouts and
-crashes, and parsing `info` lines. It can be used on its own.
+crashes, and parsing `info` lines. It can be used on its own. The PGN
+reader and SAN parser in `src/` are this project's own, on top of
+[cozy-chess](https://crates.io/crates/cozy-chess) for move generation.
+`wasm/` holds the worker wrapper.
 
 ## How this was built
 
