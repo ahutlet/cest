@@ -52,6 +52,15 @@ engine authors. Write plainly:
 - Examples in docs are real output, not made up.
 - Canadian spelling: colour, behaviour, licence (the noun).
 
+## Releases
+
+Bump the version in `Cargo.toml` (`[workspace.package]` and the `cest-uci`
+entry in `[workspace.dependencies]`), commit, and push a tag `vX.Y.Z`.
+`.github/workflows/release.yml` builds Linux (static), Windows and macOS
+binaries and attaches them to a draft release; write its notes, then
+publish it. Publish the crates with `cargo publish -p cest-uci`, then
+`cargo publish -p cest`.
+
 ## Commits
 
 - Subject `Area: what changed`, e.g. `UCI: kill an engine that ignores stop`;
