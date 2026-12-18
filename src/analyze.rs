@@ -52,6 +52,10 @@ pub struct Args {
     /// Write the report as HTML here
     #[arg(long)]
     html: Option<PathBuf>,
+    /// Replace engine names with codes in the output, hide ids, families and
+    /// file hashes, and write which code is which engine to this file
+    #[arg(long, value_name = "KEYFILE")]
+    blind: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum, Serialize)]
@@ -173,7 +177,11 @@ const MIN_PAIRED: usize = 20;
 type EvalPair = (Option<Raw>, Option<Raw>);
 
 pub fn run(args: &Args) -> Result<bool> {
-    let analysis = analyze(args)?;
+    let mut analysis = analyze(args)?;
+    if let Some(key) = &args.blind {
+        let codes = blind(&mut analysis, args.seed);
+        std::fs::write(key, serde_json::to_string_pretty(&codes)?)?;
+    }
     if let Some(path) = &args.json {
         std::fs::write(path, serde_json::to_string_pretty(&analysis)?)?;
     }
@@ -184,6 +192,64 @@ pub fn run(args: &Args) -> Result<bool> {
         println!("{}", serde_json::to_string_pretty(&analysis)?);
     }
     Ok(true)
+}
+
+/// Renames every engine to a code (E01, E02, ...) in a shuffled order and
+/// removes what would identify it. Returns code to name.
+fn blind(a: &mut Analysis, seed: u64) -> BTreeMap<String, String> {
+    let mut order: Vec<usize> = (0..a.engines.len()).collect();
+    Rng::new(seed ^ 0xb11d).shuffle(&mut order);
+    let mut code = HashMap::new();
+    for (k, &e) in order.iter().enumerate() {
+        code.insert(a.engines[e].name.clone(), format!("E{:02}", k + 1));
+    }
+    let rename = |name: &mut String| *name = code[name.as_str()].clone();
+    for e in &mut a.engines {
+        rename(&mut e.name);
+        e.family = None;
+        e.id_name = None;
+        e.files.clear();
+        for (other, _) in &mut e.closest {
+            rename(other);
+        }
+    }
+    for p in &mut a.pairs {
+        rename(&mut p.a);
+        rename(&mut p.b);
+        p.related = None;
+    }
+    for ex in &mut a.examples {
+        rename(&mut ex.a);
+        rename(&mut ex.b);
+    }
+    // List engines by code so their order says nothing about families.
+    let mut by_code: Vec<usize> = (0..a.engines.len()).collect();
+    by_code.sort_by(|&x, &y| a.engines[x].name.cmp(&a.engines[y].name));
+    let mut new_index = vec![0; by_code.len()];
+    for (new, &old) in by_code.iter().enumerate() {
+        new_index[old] = new;
+    }
+    let mut engines: Vec<Option<EngineRow>> = a.engines.drain(..).map(Some).collect();
+    a.engines = by_code
+        .iter()
+        .map(|&old| engines[old].take().expect("each index once"))
+        .collect();
+    if let Some(t) = &mut a.tree {
+        let leaf = |i: usize| if i < t.leaves { new_index[i] } else { i };
+        for kids in &mut t.children {
+            for k in kids.iter_mut() {
+                *k = leaf(*k);
+            }
+        }
+        for o in &mut t.order {
+            *o = new_index[*o];
+        }
+        let old_depth = t.depth.clone();
+        for (old, &new) in new_index.iter().enumerate() {
+            t.depth[new] = old_depth[old];
+        }
+    }
+    code.into_iter().map(|(name, c)| (c, name)).collect()
 }
 
 /// Positions of one set, with what each player chose.

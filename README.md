@@ -203,7 +203,10 @@ group, and lists the shared mistakes of the most similar pairs with links
 to the positions.
 
 The analysis uses positions not held out by default (`--split main`);
-`--split holdout` repeats it on the held-out ones.
+`--split holdout` repeats it on the held-out ones. `--blind key.json`
+replaces engine names with codes in the output, hides ids, families and
+file hashes, and writes which code is which engine to `key.json`, so the
+results can be read before anyone knows which engine is which.
 
 ## Browser engines
 
