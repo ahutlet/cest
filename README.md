@@ -291,6 +291,11 @@ What it showed:
 - The single-threaded WASM build of Stockfish 19 matched the native build,
   move for move and node for node, on all 300 positions checked.
 
+The report, every figure, the engine list with SHA-256 hashes and the
+positions are attached to the
+[0.2.0 release](https://github.com/ahutlet/cest/releases/tag/v0.2.0) as
+`cest-validation-2026-12.tar.gz`.
+
 Clover, Seer, Koivisto and BrainLearn were left out because their current
 releases would not build or run on Apple silicon. Running them on an x86
 machine and combining the runs with `--field` would add them.
