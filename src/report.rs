@@ -70,7 +70,7 @@ const HOW_TO_READ: &str = r#"<h2>How to read this</h2>
 <p>Each engine searched every position at fixed node counts on one thread. Taste is how often two engines
 pick the same move in positions where several moves are about equally good. Shared mistakes is, among trap
 positions that both engines get wrong, how often they choose the same wrong move. Stronger engines agree more, so
-each figure is compared with the value expected from the two engines' strength (the log-odds of their trap accuracy), fitted on pairs from different
+each figure is compared with the value expected from how often each engine plays the move most of the field plays (crowd agreement), fitted on pairs from different
 families. z is how far above that expectation a pair sits, in units of the spread of unrelated pairs.
 A high z says two engines play alike beyond what their strength explains. It does not say why: shared code, a
 shared net and shared training data all raise it.</p>
@@ -78,13 +78,13 @@ shared net and shared training data all raise it.</p>
 
 fn strength_table(h: &mut String, a: &Analysis, order: &[usize]) {
     h.push_str(
-        "<h2>Engines</h2>\n<p class=\"sub\">Accuracy is the share of trap positions solved.</p>\n",
+        "<h2>Engines</h2>\n<p class=\"sub\">Accuracy is the share of trap positions solved. Crowd is the share of taste positions on which the engine played the move most other engines played, at the main limit; the baseline is fitted on it.</p>\n",
     );
     h.push_str("<div class=\"scroll\"><table><thead><tr><th>Engine</th><th>Family</th><th>Id</th>");
     for l in &a.limits {
         let _ = write!(h, "<th class=\"num\">{}</th>", esc(l));
     }
-    h.push_str("<th>Closest (taste z)</th></tr></thead><tbody>\n");
+    h.push_str("<th class=\"num\">Crowd</th><th>Closest (taste z)</th></tr></thead><tbody>\n");
     for &e in order {
         let row = &a.engines[e];
         let _ = write!(
@@ -101,6 +101,12 @@ fn strength_table(h: &mut String, a: &Analysis, order: &[usize]) {
                 acc.map_or("".into(), |v| format!("{:.1}%", v * 100.0))
             );
         }
+        let crowd = row.crowd.get(a.main_limit).copied().flatten();
+        let _ = write!(
+            h,
+            "<td class=\"num\">{}</td>",
+            crowd.map_or("".into(), |v| format!("{:.1}%", v * 100.0))
+        );
         let closest: Vec<String> = row
             .closest
             .iter()
@@ -376,7 +382,7 @@ fn examples(h: &mut String, a: &Analysis) {
 
 fn fits(h: &mut String, a: &Analysis) {
     h.push_str("<h2>Baselines</h2>\n<p class=\"sub\">Least squares fits on pairs from different families: \
-                value = b0 + b1 &times; mean strength + b2 &times; |strength difference|, where strength is the log-odds of trap accuracy.</p>\n<div class=\"scroll\"><table>\
+                value = b0 + b1 &times; c<sub>a</sub>c<sub>b</sub> + b2 &times; (1 &minus; c<sub>a</sub>)(1 &minus; c<sub>b</sub>), where c is the share of taste positions on which an engine plays the move most other engines play: the chance that both follow the crowd, and that neither does.</p>\n<div class=\"scroll\"><table>\
                 <thead><tr><th>Figure</th><th class=\"num\">b0</th><th class=\"num\">b1</th><th class=\"num\">b2</th>\
                 <th class=\"num\">Residual SD</th><th class=\"num\">Pairs</th></tr></thead><tbody>\n");
     for (name, fit) in [

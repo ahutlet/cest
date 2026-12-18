@@ -1,16 +1,19 @@
 //! Turns run results into pairwise similarity measurements.
 //!
 //! Every pair measurement is reported raw, with a bootstrap interval over
-//! positions, and against the value expected from the two engines'
-//! strengths. The expectation is a least squares fit on pairs of engines
-//! from different families (unrelated by declaration):
+//! positions, and against the value expected for two unrelated engines
+//! with the same general tendencies. The expectation is a least squares fit
+//! on pairs of engines from different families (unrelated by declaration):
 //!
-//!   value = b0 + b1 * mean strength + b2 * |strength difference|
+//!   value = b0 + b1 * (c_a * c_b) + b2 * (1 - c_a) * (1 - c_b)
 //!
-//! where an engine's strength is the log-odds of its accuracy on trap
-//! positions, log(a / (1 - a)). Log-odds keep strong engines apart where
-//! raw accuracy bunches up near 100 %, and keep a much weaker engine from
-//! pulling the straight line away from the rest.
+//! where c is an engine's crowd agreement: the share of taste positions on
+//! which it plays the move most other engines play. The two terms are the
+//! chance that two independent engines both follow the crowd, and that
+//! neither does (when they may still pick the same other move). Two engines
+//! that each follow the crowd agree often without sharing anything; the fit
+//! takes that out. In validation this separated known relatives from
+//! unrelated pairs far better than fitting on trap accuracy.
 //!
 //! `excess` is the observed value less the expected one, and `z` is the
 //! excess in units of the fit's residual standard deviation.
@@ -98,6 +101,9 @@ pub struct EngineRow {
     pub files: Vec<(PathBuf, String)>,
     /// Share of trap positions solved, per limit.
     pub accuracy: Vec<Option<f64>>,
+    /// Share of taste positions where it played the move most other engines
+    /// played, per limit. The baseline is fitted on this.
+    pub crowd: Vec<Option<f64>>,
     /// Median log effective branching factor by depth, at the largest limit.
     pub search_profile: BTreeMap<u32, f64>,
     pub mirror_exact: Option<f64>,
@@ -474,9 +480,11 @@ pub fn analyze(args: &Args) -> Result<Analysis> {
         }
     }
 
+    let crowd: Vec<Vec<Option<f64>>> = (0..nl).map(|l| crowd_agreement(&taste.moves[l])).collect();
+    // The two terms of the baseline for a pair: both follow the crowd, neither does.
     let strength = |l: usize, a: usize, b: usize| -> Option<(f64, f64)> {
-        let (x, y) = (log_odds(accuracy[l][a]?), log_odds(accuracy[l][b]?));
-        Some(((x + y) / 2.0, (x - y).abs()))
+        let (x, y) = (crowd[l][a]?, crowd[l][b]?);
+        Some((x * y, (1.0 - x) * (1.0 - y)))
     };
     let fit_of = |raws: &[Vec<Option<Raw>>]| -> Option<Fit> {
         let mut x = Vec::new();
@@ -724,6 +732,7 @@ pub fn analyze(args: &Args) -> Result<Analysis> {
             id_name: manifest.engines[names[e]].id_name.clone(),
             files: manifest.engines[names[e]].files.clone(),
             accuracy: (0..nl).map(|l| accuracy[l][e]).collect(),
+            crowd: (0..nl).map(|l| crowd[l][e]).collect(),
             search_profile: profiles[e].clone(),
             mirror_exact: eval.as_ref().and_then(|ev| ev.symmetry(e, "mirror")),
             flip_exact: eval.as_ref().and_then(|ev| ev.symmetry(e, "flip")),
@@ -781,10 +790,33 @@ fn merged_manifest(dirs: &[PathBuf]) -> Result<run::Manifest> {
     Ok(merged)
 }
 
-/// Log-odds of a share, kept finite for 0 and 1.
-fn log_odds(p: f64) -> f64 {
-    let p = p.clamp(0.002, 0.998);
-    (p / (1.0 - p)).ln()
+/// For each engine, the share of positions where its move is the most
+/// common move among the other engines (ties count as a match).
+/// `moves` is indexed [engine][position].
+fn crowd_agreement(moves: &[Vec<Option<u32>>]) -> Vec<Option<f64>> {
+    let positions = moves.first().map_or(0, Vec::len);
+    let mut hits = vec![0usize; moves.len()];
+    let mut seen = vec![0usize; moves.len()];
+    for p in 0..positions {
+        let mut count: HashMap<u32, usize> = HashMap::new();
+        for m in moves.iter().filter_map(|e| e[p]) {
+            *count.entry(m).or_default() += 1;
+        }
+        for (e, row) in moves.iter().enumerate() {
+            let Some(mine) = row[p] else { continue };
+            let others = |m: u32| count[&m] - usize::from(m == mine);
+            let top = count.keys().map(|&m| others(m)).max().unwrap_or(0);
+            if top == 0 {
+                continue;
+            }
+            seen[e] += 1;
+            hits[e] += usize::from(others(mine) == top);
+        }
+    }
+    hits.iter()
+        .zip(&seen)
+        .map(|(&h, &n)| (n >= MIN_PAIRED).then(|| h as f64 / n as f64))
+        .collect()
 }
 
 fn plain(value: f64, n: usize) -> Metric {
@@ -1094,6 +1126,19 @@ fn correlation_raw(xs: &[f64], ys: &[f64], f: fn(&[f64], &[f64]) -> Option<f64>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crowd_agreement_counts_modal_moves_of_the_others() {
+        // Three engines on 20 positions: A and B always play move 1, C plays
+        // move 2 on even positions. A and B always match the others' most
+        // common move; C only does where it played 1.
+        let a = vec![Some(1); 20];
+        let c: Vec<Option<u32>> = (0..20)
+            .map(|p| Some(if p % 2 == 0 { 2 } else { 1 }))
+            .collect();
+        let crowd = crowd_agreement(&[a.clone(), a, c]);
+        assert_eq!(crowd, [Some(1.0), Some(1.0), Some(0.5)]);
+    }
 
     #[test]
     fn material_counts_both_sides() {

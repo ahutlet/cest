@@ -210,8 +210,15 @@ JSON and as a single HTML page with no outside files. For each pair:
   depth.
 
 Taste, shared mistakes and the evaluation figures are also compared with
-the value expected from the two engines' strength, the log-odds of their
-accuracy on trap positions. The
+the value expected for two unrelated engines with the same general
+tendencies. That tendency is each engine's crowd agreement: the share of
+taste positions on which it plays the move most other engines play. The
+expected value for a pair is fitted on two terms: the chance that two
+independent engines both follow the crowd, c_a × c_b, and that neither
+does, (1 - c_a)(1 - c_b). Two engines that each follow the crowd agree with
+each other often without sharing anything, and the fit takes that out. In validation this baseline
+separated known relatives from unrelated pairs far better than trap
+accuracy did. The
 expectation is a least squares fit on pairs from different families; the
 report gives each pair's excess over it and that excess in units of the
 fit's residual spread (z). Intervals are 95% bootstrap intervals over
