@@ -61,6 +61,9 @@ pub struct Args {
     /// Write the report as HTML here
     #[arg(long)]
     html: Option<PathBuf>,
+    /// Leave this engine out entirely, as if it had not been run; can be repeated
+    #[arg(long = "skip", value_name = "NAME")]
+    skip: Vec<String>,
     /// Replace engine names with codes in the output, hide ids, families and
     /// file hashes, and write which code is which engine to this file
     #[arg(long, value_name = "KEYFILE")]
@@ -274,7 +277,12 @@ struct Set {
 }
 
 pub fn analyze(args: &Args) -> Result<Analysis> {
-    let manifest = merged_manifest(&args.field)?;
+    let mut manifest = merged_manifest(&args.field)?;
+    for name in &args.skip {
+        if manifest.engines.remove(name).is_none() {
+            return Err(format!("--skip {name}: no such engine in the field runs").into());
+        }
+    }
     let mut names: Vec<&String> = manifest.engines.keys().collect();
     names.sort_by_key(|n| {
         (

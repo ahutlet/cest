@@ -3,8 +3,8 @@
 Chess Engine Similarity Toolkit. CEST runs UCI chess engines on the same
 positions under the same conditions and measures how alike their play is.
 
-It is early. Every step below works, but the method has not yet been
-published with a full validation run.
+It is early. Every step below works, and a first validation run on 23
+open-source engines is described under [Validation](#validation).
 
 ## Why another similarity tester
 
@@ -228,13 +228,72 @@ group, and lists the shared mistakes of the most similar pairs with links
 to the positions.
 
 `--field` can be given more than once to combine runs made with the same
-node limits, for example one per set of positions or per machine.
+node limits, for example one per set of positions or per machine. `--skip`
+leaves an engine out entirely, as if it had not been run.
 
 The analysis uses positions not held out by default (`--split main`);
 `--split holdout` repeats it on the held-out ones. `--blind key.json`
 replaces engine names with codes in the output, hides ids, families and
 file hashes, and writes which code is which engine to `key.json`, so the
 results can be read before anyone knows which engine is which.
+
+## Validation
+
+The first full run (December 2026, Apple M4) used 23 open-source engines:
+
+- Stockfish 15, 15.1, 16, 16.1, 17, 17.1, 18 and 19, and ShashChess 43, a
+  declared Stockfish fork
+- Berserk 14, Caissa 2.0, Coda 0.9.5, Halogen 16.8.1, Incipit 0.7.0, Monty
+  (development build), PlentyChess 8.0.0, Reckless 0.9.0, Stash 37,
+  Stormphrax 8.0.0 and Viridithas 20
+- IronRook 1.2.1 and two variants with known relationships: the same engine
+  with an older net, and the same net with eight search margins changed by
+  20 to 30 %
+
+Taste positions (2,005) came from rated Lichess games between players
+rated 2000 or more; trap positions (1,025) came from Lichess puzzles rated
+2300 or more that at least one panel engine solved late. Stockfish 19,
+Berserk 14 and Reckless 0.9 labelled both, and a fifth of each set was held
+out. Every engine searched every position at 12,000, 40,000 and 128,000
+nodes. The figures below are z at 40,000 nodes:
+
+| Pair | Relationship | Taste | Eval | Eval change | WDL match |
+|---|---|---|---|---|---|
+| IronRook / retuned | same net, search margins changed | 9.4 | 3.9 | 3.2 | 89 % |
+| Stockfish 19 / ShashChess 43 | declared fork, same net | 5.6 | 2.8 | 2.7 | 63 % |
+| Stockfish 17 / 17.1 | consecutive releases | 4.7 | 3.9 | 3.1 | 13 % |
+| IronRook / older net | same search, different net | 4.2 | 2.9 | 3.1 | 86 % |
+| Stockfish 16 / 16.1 | consecutive releases | 2.9 | 2.9 | 2.1 | 8 % |
+| Stockfish 18 / 19 | consecutive releases | 1.3 | 1.2 | 1.6 | 8 % |
+| Coda / Stockfish 19 | separate code, both trained on Lc0 data | 1.9 | -0.2 | -0.7 | n/a |
+| 214 unrelated pairs, 95th percentile / maximum | | 1.8 / 2.9 | 1.7 / 2.6 | 1.7 / 3.0 | max 7 % |
+
+WDL match is the share of equal (score, material) readings that gave the
+same win, draw and loss figures; Stockfish refits its WDL model with most
+releases, so different releases rarely match exactly.
+
+What it showed:
+
+- Engines sharing a net, or sharing code, stand well clear of unrelated
+  pairs on taste. Shared search code with a different net (IronRook with
+  its older net) shows on all three channels and in the WDL match.
+- Consecutive Stockfish releases with new nets come close to the unrelated
+  range: most of an engine's move choices come from its net.
+- Shared training data raises taste agreement a little (Coda and
+  Stockfish), but not the evaluation figures.
+- Shared mistakes did not separate relatives on these positions (relatives
+  0.7 to 1.3, unrelated pairs up to 3.7): when two engines miss a hard
+  puzzle, most choose the same tempting move. The figure is reported but
+  not relied on.
+- With trap accuracy as the baseline instead of crowd agreement, the same
+  relatives scored 0.5 to 3.9 on taste; crowd agreement is the default for
+  that reason.
+- The single-threaded WASM build of Stockfish 19 matched the native build,
+  move for move and node for node, on all 300 positions checked.
+
+Clover, Seer, Koivisto and BrainLearn were left out because their current
+releases would not build or run on Apple silicon. Running them on an x86
+machine and combining the runs with `--field` would add them.
 
 ## Browser engines
 
