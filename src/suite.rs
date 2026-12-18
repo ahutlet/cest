@@ -133,13 +133,18 @@ fn replay(moves: &[String]) -> Option<Vec<Board>> {
 }
 
 fn candidate(board: &Board, before: &Board) -> bool {
-    let pieces = board.occupied().len();
+    board.occupied().len() == before.occupied().len() && playable(board)
+}
+
+/// Not in check, more than seven pieces (no tablebase positions) and at
+/// least two legal moves.
+fn playable(board: &Board) -> bool {
     let mut moves = 0;
     board.generate_moves(|m| {
         moves += m.len();
         moves >= 2
     });
-    board.checkers().is_empty() && pieces == before.occupied().len() && pieces > 7 && moves >= 2
+    board.checkers().is_empty() && board.occupied().len() > 7 && moves >= 2
 }
 
 fn is_broken_pipe(e: &(dyn std::error::Error + 'static)) -> bool {
@@ -179,6 +184,13 @@ pub struct SelectArgs {
     /// Share of each set marked as held out
     #[arg(long, default_value_t = 0.2)]
     holdout: f64,
+    /// Trap: keep only positions that --late-count panel engines settled on
+    /// after more than this many nodes (or never), so that some engines miss them
+    #[arg(long, value_name = "NODES")]
+    late_nodes: Option<u64>,
+    /// Trap: how many panel engines must have settled late
+    #[arg(long, default_value_t = 1)]
+    late_count: usize,
     #[arg(long, default_value_t = 1)]
     seed: u64,
 }
@@ -231,9 +243,24 @@ pub fn select(args: &SelectArgs) -> Result<()> {
         } else if all(&|&(mv, s, gap)| {
             mv == views[0].0 && gap >= args.trap_gap && s.abs() <= args.trap_score
         }) {
+            let best = views[0].0;
+            let late = found
+                .iter()
+                .filter(|r| match (settled_at(r, best), args.late_nodes) {
+                    (Some(at), Some(limit)) => at > limit,
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                })
+                .count();
+            if args.late_nodes.is_some() && late < args.late_count {
+                continue;
+            }
             let gap = views.iter().map(|v| v.2).min().unwrap_or(0);
-            entry.fields.insert("best".into(), json!(views[0].0));
+            entry.fields.insert("best".into(), json!(best));
             entry.fields.insert("gap".into(), json!(gap));
+            if args.late_nodes.is_some() {
+                entry.fields.insert("late".into(), json!(late));
+            }
             trap.push(entry);
         }
     }
@@ -257,6 +284,105 @@ pub fn select(args: &SelectArgs) -> Result<()> {
         eprintln!("{name}: {found} found, {} kept", set.len());
     }
     out.flush()?;
+    Ok(())
+}
+
+/// Nodes searched when an engine settled on `best` for good: the first
+/// iteration of the final run with `best` as the main move. `None` if it
+/// never did.
+fn settled_at(r: &Record, best: &str) -> Option<u64> {
+    if r.best.as_deref() != Some(best) {
+        return None;
+    }
+    let first = r
+        .iterations
+        .iter()
+        .rev()
+        .take_while(|it| it.mv == best)
+        .last()?;
+    Some(first.nodes.unwrap_or(0))
+}
+
+#[derive(clap::Args)]
+pub struct PuzzlesArgs {
+    /// Lichess puzzle database (CSV), or - for standard input
+    #[arg(default_value = "-")]
+    csv: PathBuf,
+    /// Stop after this many positions
+    #[arg(long, default_value_t = 10_000)]
+    count: usize,
+    /// Lowest puzzle rating
+    #[arg(long, default_value_t = 2300)]
+    min_rating: u32,
+    /// Fewest plays, so that the rating has settled
+    #[arg(long, default_value_t = 200)]
+    min_plays: u32,
+}
+
+/// Writes positions from the Lichess puzzle database as candidates: the
+/// position after the opponent's first move, where the solver has to find
+/// the puzzle's answer. The answer is kept as `puzzle_move`, but suites are
+/// still labelled by the panel like any other candidates. Positions in
+/// check, with seven pieces or fewer, or with one legal move are skipped.
+pub fn puzzles(args: &PuzzlesArgs) -> Result<()> {
+    let input: Box<dyn BufRead> = if args.csv.as_os_str() == "-" {
+        Box::new(BufReader::new(io::stdin().lock()))
+    } else {
+        let file = File::open(&args.csv).map_err(|e| format!("{}: {e}", args.csv.display()))?;
+        Box::new(BufReader::new(file))
+    };
+    let mut out = BufWriter::new(io::stdout().lock());
+    let mut seen = HashSet::new();
+    let mut read = 0usize;
+    for line in input.lines() {
+        let line = line?;
+        read += 1;
+        // PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags
+        let f: Vec<&str> = line.split(',').collect();
+        let (Some(id), Some(fen), Some(moves), Some(rating), Some(plays)) =
+            (f.first(), f.get(1), f.get(2), f.get(3), f.get(6))
+        else {
+            continue;
+        };
+        let (Ok(rating), Ok(plays)) = (rating.parse::<u32>(), plays.parse::<u32>()) else {
+            continue;
+        };
+        if rating < args.min_rating || plays < args.min_plays {
+            continue;
+        }
+        let mut moves = moves.split(' ');
+        let (Some(first), Some(answer)) = (moves.next(), moves.next()) else {
+            continue;
+        };
+        let Ok(mut board) = fen.parse::<Board>() else {
+            continue;
+        };
+        let Ok(mv) = cozy_chess::util::parse_uci_move(&board, first) else {
+            continue;
+        };
+        if board.try_play(mv).is_err() || !playable(&board) {
+            continue;
+        }
+        let mut entry = Entry::new(board.to_string());
+        if !seen.insert(entry.id.clone()) {
+            continue;
+        }
+        entry.fields.insert(
+            "source".into(),
+            json!(format!("https://lichess.org/training/{id}")),
+        );
+        entry.fields.insert("rating".into(), json!(rating));
+        entry.fields.insert("puzzle_move".into(), json!(answer));
+        match positions::write_line(&mut out, &entry) {
+            Err(e) if is_broken_pipe(&*e) => return Ok(()),
+            r => r?,
+        }
+        if seen.len() == args.count {
+            break;
+        }
+    }
+    out.flush()?;
+    eprintln!("{} positions from {read} puzzle lines", seen.len());
     Ok(())
 }
 
@@ -323,4 +449,45 @@ pub fn variants(args: &VariantsArgs) -> Result<()> {
     out.flush()?;
     eprintln!("{} bases, {count} variants", bases.len());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::{Iteration, Record, Score};
+
+    fn record(best: &str, its: &[(&str, u64)]) -> Record {
+        Record {
+            engine: "x".into(),
+            limit: "nodes 1".into(),
+            id: "p".into(),
+            best: Some(best.into()),
+            lines: Vec::new(),
+            nodes: None,
+            iterations: its
+                .iter()
+                .enumerate()
+                .map(|(d, &(mv, nodes))| Iteration {
+                    depth: d as u32 + 1,
+                    seldepth: None,
+                    nodes: Some(nodes),
+                    mv: mv.into(),
+                    score: Score::Cp(0),
+                })
+                .collect(),
+            ms: 0,
+        }
+    }
+
+    #[test]
+    fn settled_at_the_start_of_the_final_run() {
+        let r = record(
+            "e2e4",
+            &[("e2e4", 10), ("d2d4", 50), ("e2e4", 200), ("e2e4", 900)],
+        );
+        assert_eq!(settled_at(&r, "e2e4"), Some(200));
+        assert_eq!(settled_at(&r, "d2d4"), None, "not the move it played");
+        let found_first = record("e2e4", &[("e2e4", 10), ("e2e4", 40)]);
+        assert_eq!(settled_at(&found_first, "e2e4"), Some(10));
+    }
 }

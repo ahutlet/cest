@@ -122,6 +122,20 @@ the last move was not a capture, more than seven pieces are left and there
 are at least two legal moves. It stops after `--count` positions, so a
 large database file only downloads as far as needed.
 
+### cest suite puzzles
+
+```sh
+curl -sL https://database.lichess.org/lichess_db_puzzle.csv.zst \
+  | zstd -dc | cest suite puzzles --count 8000 --min-rating 2300 > puzzles.jsonl
+```
+
+Takes candidates from the Lichess puzzle database: the position after the
+opponent's first move, where the solver has to find the answer. Puzzles
+are a good source of trap positions, since most have one move far better
+than the rest. The puzzle's own answer is kept as `puzzle_move`, but the
+suite is labelled by the panel like any other candidates. Like `extract`,
+it stops after `--count` positions.
+
 ### cest run
 
 ```sh
@@ -151,7 +165,10 @@ position is one where every panel engine's two best moves are within 20
 centipawns and the position is roughly level, so the choice between them
 says something about the engine. A trap position is one where the panel
 agrees on a best move that every panel engine puts at least 100 centipawns
-ahead of the next. A share of each set is marked `holdout` so that results
+ahead of the next. `--late-nodes 20000` keeps only trap positions that at
+least one panel engine (`--late-count`) settled on after 20,000 nodes or
+more, so that engines searching less get some of them wrong; without that,
+most trap positions are solved by every engine and say little. A share of each set is marked `holdout` so that results
 can be checked on positions nothing was tuned on.
 
 ### cest suite variants
@@ -193,7 +210,8 @@ JSON and as a single HTML page with no outside files. For each pair:
   depth.
 
 Taste, shared mistakes and the evaluation figures are also compared with
-the value expected from the two engines' accuracy on trap positions. The
+the value expected from the two engines' strength, the log-odds of their
+accuracy on trap positions. The
 expectation is a least squares fit on pairs from different families; the
 report gives each pair's excess over it and that excess in units of the
 fit's residual spread (z). Intervals are 95% bootstrap intervals over
@@ -201,6 +219,9 @@ positions. The report also draws a neighbour-joining tree on taste
 disagreement less what strength explains, with bootstrap support for each
 group, and lists the shared mistakes of the most similar pairs with links
 to the positions.
+
+`--field` can be given more than once to combine runs made with the same
+node limits, for example one per set of positions or per machine.
 
 The analysis uses positions not held out by default (`--split main`);
 `--split holdout` repeats it on the held-out ones. `--blind key.json`

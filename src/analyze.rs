@@ -5,7 +5,12 @@
 //! strengths. The expectation is a least squares fit on pairs of engines
 //! from different families (unrelated by declaration):
 //!
-//!   value = b0 + b1 * mean accuracy + b2 * |accuracy difference|
+//!   value = b0 + b1 * mean strength + b2 * |strength difference|
+//!
+//! where an engine's strength is the log-odds of its accuracy on trap
+//! positions, log(a / (1 - a)). Log-odds keep strong engines apart where
+//! raw accuracy bunches up near 100 %, and keep a much weaker engine from
+//! pulling the straight line away from the rest.
 //!
 //! `excess` is the observed value less the expected one, and `z` is the
 //! excess in units of the fit's residual standard deviation.
@@ -29,9 +34,10 @@ pub struct Args {
     /// Suite the field run used
     #[arg(long)]
     suite: PathBuf,
-    /// Run directory of the move probe (all engines, one or more node limits)
-    #[arg(long)]
-    field: PathBuf,
+    /// Run directory of the move probe. Give it more than once to combine runs
+    /// made with the same node limits, such as one per set of positions
+    #[arg(long, required = true)]
+    field: Vec<PathBuf>,
     /// Variants file for the evaluation probes
     #[arg(long, requires = "eval")]
     variants: Option<PathBuf>,
@@ -262,7 +268,7 @@ struct Set {
 }
 
 pub fn analyze(args: &Args) -> Result<Analysis> {
-    let manifest = run::read_manifest(&args.field)?;
+    let manifest = merged_manifest(&args.field)?;
     let mut names: Vec<&String> = manifest.engines.keys().collect();
     names.sort_by_key(|n| {
         (
@@ -348,7 +354,7 @@ pub fn analyze(args: &Args) -> Result<Analysis> {
         .map(|(i, l)| (l.as_str(), i))
         .collect();
 
-    record::for_each(&args.field, |r: Record| {
+    let mut on_record = |r: Record| {
         let (Some(&e), Some(&l), Some(&(is_trap, p))) = (
             engine_index.get(r.engine.as_str()),
             limit_index.get(r.limit.as_str()),
@@ -394,7 +400,10 @@ pub fn analyze(args: &Args) -> Result<Analysis> {
                 solved_at[e][p] = first;
             }
         }
-    })?;
+    };
+    for dir in &args.field {
+        record::for_each(dir, &mut on_record)?;
+    }
 
     let accuracy: Vec<Vec<Option<f64>>> = (0..nl)
         .map(|l| {
@@ -466,7 +475,7 @@ pub fn analyze(args: &Args) -> Result<Analysis> {
     }
 
     let strength = |l: usize, a: usize, b: usize| -> Option<(f64, f64)> {
-        let (x, y) = (accuracy[l][a]?, accuracy[l][b]?);
+        let (x, y) = (log_odds(accuracy[l][a]?), log_odds(accuracy[l][b]?));
         Some(((x + y) / 2.0, (x - y).abs()))
     };
     let fit_of = |raws: &[Vec<Option<Raw>>]| -> Option<Fit> {
@@ -740,6 +749,42 @@ pub fn analyze(args: &Args) -> Result<Analysis> {
         tree,
         examples,
     })
+}
+
+/// The manifests of several run directories as one. Their limits must match,
+/// and an engine in more than one must have the same files in each.
+fn merged_manifest(dirs: &[PathBuf]) -> Result<run::Manifest> {
+    let (first, rest) = dirs.split_first().ok_or("no field run given")?;
+    let mut merged = run::read_manifest(first)?;
+    for dir in rest {
+        let m = run::read_manifest(dir)?;
+        if m.limits != merged.limits {
+            return Err(format!(
+                "{} has other limits than {}",
+                dir.display(),
+                first.display()
+            )
+            .into());
+        }
+        for (name, info) in m.engines {
+            match merged.engines.get(&name) {
+                Some(old) if old.files != info.files => {
+                    return Err(format!("{name} has different files in {}", dir.display()).into());
+                }
+                Some(_) => {}
+                None => {
+                    merged.engines.insert(name, info);
+                }
+            }
+        }
+    }
+    Ok(merged)
+}
+
+/// Log-odds of a share, kept finite for 0 and 1.
+fn log_odds(p: f64) -> f64 {
+    let p = p.clamp(0.002, 0.998);
+    (p / (1.0 - p)).ln()
 }
 
 fn plain(value: f64, n: usize) -> Metric {

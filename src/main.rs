@@ -45,6 +45,8 @@ enum Command {
 enum SuiteCommand {
     /// Take candidate positions from PGN games
     Extract(suite::ExtractArgs),
+    /// Take candidate positions from the Lichess puzzle database
+    Puzzles(suite::PuzzlesArgs),
     /// Sort candidates into taste and trap positions using a panel run
     Select(suite::SelectArgs),
     /// Make edited copies of taste positions for the evaluation probes
@@ -58,6 +60,7 @@ fn main() -> ExitCode {
     let result = match &cli.command {
         Command::Check(args) => check::run(args),
         Command::Suite(SuiteCommand::Extract(args)) => suite::extract(args).map(|()| true),
+        Command::Suite(SuiteCommand::Puzzles(args)) => suite::puzzles(args).map(|()| true),
         Command::Suite(SuiteCommand::Select(args)) => suite::select(args).map(|()| true),
         Command::Suite(SuiteCommand::Variants(args)) => suite::variants(args).map(|()| true),
         Command::Run(args) => run::run(args),

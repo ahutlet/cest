@@ -70,7 +70,7 @@ const HOW_TO_READ: &str = r#"<h2>How to read this</h2>
 <p>Each engine searched every position at fixed node counts on one thread. Taste is how often two engines
 pick the same move in positions where several moves are about equally good. Shared mistakes is, among trap
 positions that both engines get wrong, how often they choose the same wrong move. Stronger engines agree more, so
-each figure is compared with the value expected from the two engines' accuracy, fitted on pairs from different
+each figure is compared with the value expected from the two engines' strength (the log-odds of their trap accuracy), fitted on pairs from different
 families. z is how far above that expectation a pair sits, in units of the spread of unrelated pairs.
 A high z says two engines play alike beyond what their strength explains. It does not say why: shared code, a
 shared net and shared training data all raise it.</p>
@@ -376,7 +376,7 @@ fn examples(h: &mut String, a: &Analysis) {
 
 fn fits(h: &mut String, a: &Analysis) {
     h.push_str("<h2>Baselines</h2>\n<p class=\"sub\">Least squares fits on pairs from different families: \
-                value = b0 + b1 &times; mean accuracy + b2 &times; |accuracy difference|.</p>\n<div class=\"scroll\"><table>\
+                value = b0 + b1 &times; mean strength + b2 &times; |strength difference|, where strength is the log-odds of trap accuracy.</p>\n<div class=\"scroll\"><table>\
                 <thead><tr><th>Figure</th><th class=\"num\">b0</th><th class=\"num\">b1</th><th class=\"num\">b2</th>\
                 <th class=\"num\">Residual SD</th><th class=\"num\">Pairs</th></tr></thead><tbody>\n");
     for (name, fit) in [
