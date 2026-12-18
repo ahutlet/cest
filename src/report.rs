@@ -69,10 +69,11 @@ Pair figures below use {limit} unless a table says otherwise.</p>
 const HOW_TO_READ: &str = r#"<h2>How to read this</h2>
 <p>Each engine searched every position at fixed node counts on one thread. Taste is how often two engines
 pick the same move in positions where several moves are about equally good. Shared mistakes is, among trap
-positions that both engines get wrong, how often they choose the same wrong move. Stronger engines agree more, so
-each figure is compared with the value expected from how often each engine plays the move most of the field plays (crowd agreement), fitted on pairs from different
+positions that both engines get wrong, how often they choose the same wrong move. Engines that often play the
+move most of the field plays agree with each other often, related or not, so each figure is compared with the
+value expected for two unrelated engines with the same crowd agreement, fitted on pairs from different
 families. z is how far above that expectation a pair sits, in units of the spread of unrelated pairs.
-A high z says two engines play alike beyond what their strength explains. It does not say why: shared code, a
+A high z says two engines play alike beyond what that explains. It does not say why: shared code, a
 shared net and shared training data all raise it.</p>
 "#;
 
