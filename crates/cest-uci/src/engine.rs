@@ -171,8 +171,18 @@ impl fmt::Display for Error {
                     Some(s) => write!(f, "engine exited ({s})")?,
                     None => write!(f, "engine closed its output")?,
                 }
-                if let Some(last) = stderr.last() {
-                    write!(f, "; its last stderr line: {last}")?;
+                // The last line alone is often a footer, such as Node's version
+                // after a stack trace, so show the last few that say something.
+                let mut tail: Vec<&str> = stderr
+                    .iter()
+                    .map(|l| l.trim())
+                    .filter(|l| !l.is_empty())
+                    .rev()
+                    .take(3)
+                    .collect();
+                tail.reverse();
+                if !tail.is_empty() {
+                    write!(f, "; it last wrote to stderr: {}", tail.join(" | "))?;
                 }
                 Ok(())
             }

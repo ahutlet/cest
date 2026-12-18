@@ -110,6 +110,11 @@ fn crash_reports_status_and_stderr() {
         Err(Error::Exited { status, stderr }) => {
             assert_eq!(status.and_then(|s| s.code()), Some(3));
             assert_eq!(stderr, ["fake engine: crashing as asked"]);
+            let shown = Error::Exited { status, stderr }.to_string();
+            assert!(
+                shown.ends_with("it last wrote to stderr: fake engine: crashing as asked"),
+                "{shown}"
+            );
         }
         other => panic!("expected Exited, got {other:?}"),
     }
